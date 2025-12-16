@@ -38,6 +38,7 @@ cd mlflow/server/js
 export MLFLOW_PROXY=https://localhost:5000
 export MLFLOW_TRACKING_TOKEN=$(oc whoami -t)
 export MLFLOW_PATH_PREFIX=/mlflow
+export MLFLOW_DEV_PROXY_MODE=false
 
 yarn start
 ```
