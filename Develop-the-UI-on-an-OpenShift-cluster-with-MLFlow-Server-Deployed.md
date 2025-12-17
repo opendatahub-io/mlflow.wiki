@@ -1,4 +1,4 @@
-> [!WARNING]
+> [!IMPORTANT]
 > Before https://github.com/opendatahub-io/mlflow/pull/50 gets merged, this WIKI will only work with the changes in that PR.
 
 This guide explains how to run the MLflow UI development server while proxying requests to a live MLflow instance running on an OpenShift cluster.
