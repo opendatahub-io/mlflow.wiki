@@ -1,5 +1,5 @@
 > [!IMPORTANT]
-> Before https://github.com/opendatahub-io/mlflow/pull/50 gets merged, this WIKI will only work with the changes in that PR.
+> Before https://github.com/opendatahub-io/mlflow/pull/105 gets merged, this WIKI will only work with the changes in that PR.
 
 This guide explains how to run the MLflow UI development server while proxying requests to a live MLflow instance running on an OpenShift cluster.
 
@@ -10,7 +10,7 @@ The MLflow JavaScript development server supports the following environment vari
 | Environment Variable | Description |
 | --- | --- |
 | `MLFLOW_PROXY` | The URL of the MLflow backend server to proxy requests to (include the full path) |
-| `MLFLOW_TRACKING_TOKEN` | Bearer token for authentication (sets `Authorization: Bearer <token>` header) |
+| `MLFLOW_PROXY_AUTH_TOKEN` | Bearer token for authentication (sets `Authorization: Bearer <token>` header) |
 
 ## Prerequisites
 
@@ -21,21 +21,35 @@ The MLflow JavaScript development server supports the following environment vari
 
 ## Setup Instructions
 
-### Step 1: Get the MLflow Route URL
-```
+### Step 1: Get the MLflow URL
+
+The MLflow endpoint URL depends on how MLflow is deployed in your environment:
+
+**Option A: Direct OpenShift Route**
+
 oc get route mlflow -n <mlflow_namespace> -o jsonpath='https://{.spec.host}{.spec.path}'
+
+**Option B: Behind a Gateway (e.g., Data Science Gateway)**
+
+If MLflow is served through a shared gateway, the URL typically follows this pattern:
+
 ```
+https://data-science-gateway.<cluster-domain>/mlflow
+```
+
+Contact your cluster administrator for the exact gateway URL.
+
 ### Step 2: Start the Development Server
 
 ```
 cd mlflow/server/js
 
-export MLFLOW_PROXY=<route_url>  # e.g., https://mlflow-opendatahub.apps.example.com/mlflow
-export MLFLOW_TRACKING_TOKEN=$(oc whoami -t)
+export MLFLOW_PROXY=<mlflow_url>  # e.g., https://data-science-gateway.apps.example.com/mlflow
+export MLFLOW_PROXY_AUTH_TOKEN=$(oc whoami -t)
 
 yarn start
 ```
-The UI will be available at `http://localhost:3000`.
+The UI will be available at `https://localhost:3000`.
 
 ## Environment Variables Explained
 
@@ -43,9 +57,9 @@ The UI will be available at `http://localhost:3000`.
 
 Points the dev server proxy to your MLflow backend. Include the full path in the URL.
 
-Example: `https://mlflow-opendatahub.apps.example.com/mlflow`
+Example: `https://data-science-gateway.apps.example.com/mlflow`
 
-### `MLFLOW_TRACKING_TOKEN`
+### `MLFLOW_PROXY_AUTH_TOKEN`
 
 Required for authenticated MLflow backends. On OpenShift, you can obtain your token using:
 
@@ -68,6 +82,8 @@ If requests are failing with 401/403 errors:
 
 ### 404 Errors
 
-If API requests are returning 404 errors, verify that the path in `MLFLOW_PROXY` is correct:
+If API requests are returning 404 errors:
 
-oc get route mlflow -n <namespace> -o jsonpath='https://{.spec.host}{.spec.path}'
+- Verify the MLFLOW_PROXY URL is correct and includes the full path (e.g., /mlflow)
+- Test the URL directly in your browser or with curl
+- Check with your cluster administrator if the endpoint has changed
