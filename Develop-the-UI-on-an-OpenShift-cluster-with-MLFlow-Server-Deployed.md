@@ -1,89 +1,79 @@
-> [!IMPORTANT]
-> Before https://github.com/opendatahub-io/mlflow/pull/105 gets merged, this WIKI will only work with the changes in that PR.
+This guide explains how to develop the MLflow UI locally while connecting to a live MLflow instance running on an OpenShift cluster. It covers two modes:
 
-This guide explains how to run the MLflow UI development server while proxying requests to a live MLflow instance running on an OpenShift cluster.
-
-## Overview
-
-The MLflow JavaScript development server supports the following environment variables for connecting to remote or authenticated MLflow backends:
-
-| Environment Variable | Description |
-| --- | --- |
-| `MLFLOW_PROXY` | The URL of the MLflow backend server to proxy requests to (include the full path) |
-| `MLFLOW_PROXY_AUTH_TOKEN` | Bearer token for authentication (sets `Authorization: Bearer <token>` header) |
+- **Standalone mode** – MLflow UI served directly at `localhost:3000`
+- **Federated mode** – MLflow embedded inside the ODH Dashboard at `localhost:4010`
 
 ## Prerequisites
 
-- MLflow deployed on an OpenShift cluster
-- Node.js and Yarn installed
-- `oc` CLI installed and logged into your OpenShift cluster
-- Access permissions to the namespace where MLflow is deployed
+- MLflow deployed on an OpenShift cluster (namespace `redhat-ods-applications`)
+- Node.js, Yarn, and npm installed
+- `oc` CLI installed
+- ODH Dashboard repo cloned locally (for federated mode only)
 
-## Setup Instructions
+## Step 1: Log in to the cluster
 
-### Step 1: Get the MLflow URL
-
-The MLflow endpoint URL depends on how MLflow is deployed in your environment:
-
-**Option A: Direct OpenShift Route**
-
-oc get route mlflow -n <mlflow_namespace> -o jsonpath='https://{.spec.host}{.spec.path}'
-
-**Option B: Behind a Gateway (e.g., Data Science Gateway)**
-
-If MLflow is served through a shared gateway, the URL typically follows this pattern:
-
-```
-https://data-science-gateway.<cluster-domain>/mlflow
+```bash
+oc login <cluster-api-url> --token=<your-token>
+# or interactively
+oc login <cluster-api-url>
 ```
 
-Contact your cluster administrator for the exact gateway URL.
+## Step 2: Port-forward the MLflow service
 
-### Step 2: Start the Development Server
-
+```bash
+oc port-forward -n redhat-ods-applications svc/mlflow 5001:8443
 ```
-cd mlflow/server/js
 
-export MLFLOW_PROXY=<mlflow_url>  # e.g., https://data-science-gateway.apps.example.com/mlflow
-export MLFLOW_PROXY_AUTH_TOKEN=$(oc whoami -t)
+Leave this running in a dedicated terminal. MLflow will now be reachable at `https://localhost:5001`.
 
-yarn start
+> **Note:** The token expires over time. If you start seeing authentication errors, re-run `oc login` — the port-forward will automatically pick up the refreshed credentials.
+
+## Step 3: Start the MLflow dev server
+
+From the `mlflow/server/js` directory in this repo:
+
+### Standalone mode
+
+```bash
+MLFLOW_PROXY=https://localhost:5001 yarn start
 ```
-The UI will be available at `https://localhost:3000`.
 
-## Environment Variables Explained
+The MLflow UI is available at `http://localhost:3000`.
 
-### `MLFLOW_PROXY`
+### Federated mode (with ODH Dashboard)
 
-Points the dev server proxy to your MLflow backend. Include the full path in the URL.
+```bash
+MLFLOW_PROXY=https://localhost:5001 yarn start:federated
+```
 
-Example: `https://data-science-gateway.apps.example.com/mlflow`
+This builds MLflow as a federated module exposed on port `3000`. Keep this running and proceed to Step 4.
 
-### `MLFLOW_PROXY_AUTH_TOKEN`
+## Step 4: Start the ODH Dashboard (federated mode only)
 
-Required for authenticated MLflow backends. On OpenShift, you can obtain your token using:
+In a separate terminal, from the `odh-dashboard` repo:
 
-oc whoami -t
+```bash
+npm run dev
+```
 
-This token is automatically added to all proxied requests as a Bearer token in the `Authorization` header.
-
-> **Note:** The token expires after some time. If you encounter authentication errors, refresh it by running `oc login xxx` again.
+The dashboard will be available at `http://localhost:4010`. MLflow is embedded and loaded as a federated component — changes to MLflow source files will hot-reload automatically.
 
 ## Troubleshooting
 
-### Authentication Failures
+### Authentication errors (401/403)
 
-If requests are failing with 401/403 errors:
+Your OpenShift token has expired. Refresh it:
 
-1. Verify your token is valid: `oc whoami -t`
-2. Ensure you're logged into the correct cluster: `oc whoami --show-server`
-3. Check that your user has access to the MLflow namespace
-4. Refresh your token if it has expired
+```bash
+oc login <cluster-api-url>
+```
 
-### 404 Errors
+Then restart the port-forward from Step 2.
 
-If API requests are returning 404 errors:
+### Port-forward drops
 
-- Verify the MLFLOW_PROXY URL is correct and includes the full path (e.g., /mlflow)
-- Test the URL directly in your browser or with curl
-- Check with your cluster administrator if the endpoint has changed
+The `oc port-forward` connection can time out on idle clusters. Restart the command in Step 2 if API requests start failing.
+
+### 404 errors on API requests
+
+Verify the port-forward is still running and that `MLFLOW_PROXY` is set to `https://localhost:5001` (not `http`).
