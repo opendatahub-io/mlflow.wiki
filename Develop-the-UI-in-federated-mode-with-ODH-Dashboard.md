@@ -28,6 +28,118 @@ Leave this running in a dedicated terminal. MLflow will now be reachable at `htt
 
 > **Note:** The token expires over time. If you start seeing authentication errors, re-run `oc login` and restart the dev server with a fresh token.
 
+## Step 2.5: Update `setupProxy.js`
+
+The standalone mode requires changes to `mlflow/server/js/src/setupProxy.js` to work against an OpenShift cluster. Replace its contents with the following:
+
+```js
+const { createProxyMiddleware } = require('http-proxy-middleware');
+const { execSync } = require('child_process');
+
+// Runs a curl command synchronously and returns stdout, or null on failure.
+function curlSync(args) {
+  try {
+    return execSync(`curl -sk ${args}`, { timeout: 5000 }).toString().trim();
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line
+module.exports = function (app) {
+  // The MLflow Gunicorn server is running on port 5000, so we should redirect server requests
+  // (eg /ajax-api) to that port.
+  // Exception: If the caller has specified an MLFLOW_PROXY, we instead forward server requests
+  // there.
+  // eslint-disable-next-line no-undef
+  const proxyTarget = process.env.MLFLOW_PROXY || 'http://localhost:5000/';
+  // eslint-disable-next-line no-undef
+  const proxyStaticTarget = process.env.MLFLOW_STATIC_PROXY || proxyTarget;
+  // Disable TLS verification for HTTPS targets (e.g. port-forwarded OpenShift services with self-signed certs).
+  const secure = !proxyTarget.startsWith('https://');
+  // eslint-disable-next-line no-undef
+  const token = process.env.MLFLOW_TOKEN;
+
+  const isRemoteProxy = token && proxyTarget !== 'http://localhost:5000/';
+  const base = proxyTarget.replace(/\/$/, '');
+  const authHeader = token ? `-H "X-Forwarded-Access-Token: ${token}"` : '';
+
+  // Auto-detect path prefix (/mlflow) used by OpenShift-deployed backends.
+  // Probes server-info without prefix first; falls back to /mlflow if 404.
+  // eslint-disable-next-line no-undef
+  let pathPrefix = process.env.MLFLOW_PATH_PREFIX || '';
+  if (!pathPrefix && isRemoteProxy) {
+    const directCode = curlSync(`-o /dev/null -w "%{http_code}" ${authHeader} "${base}/ajax-api/3.0/mlflow/server-info"`);
+    if (directCode !== '200') {
+      const prefixedCode = curlSync(`-o /dev/null -w "%{http_code}" ${authHeader} "${base}/mlflow/ajax-api/3.0/mlflow/server-info"`);
+      if (prefixedCode === '200') {
+        pathPrefix = '/mlflow';
+        console.log('[MLflow proxy] Auto-detected path prefix: /mlflow');
+      }
+    }
+  }
+
+  // Auto-discover the workspace from the cluster if MLFLOW_WORKSPACE is not explicitly set.
+  // eslint-disable-next-line no-undef
+  let workspace = process.env.MLFLOW_WORKSPACE;
+  if (!workspace && isRemoteProxy) {
+    const raw = curlSync(`${authHeader} "${base}${pathPrefix}/ajax-api/3.0/mlflow/workspaces"`);
+    if (raw) {
+      try {
+        workspace = JSON.parse(raw).workspaces?.[0]?.name;
+        if (workspace) {
+          console.log(`[MLflow proxy] Auto-detected workspace: ${workspace}`);
+        }
+      } catch {
+        console.warn('[MLflow proxy] Could not parse workspaces response.');
+      }
+    }
+  }
+
+  // Injects auth and workspace headers into every proxied request.
+  // Workspace header is skipped when the request explicitly sends an empty value —
+  // useWorkspaces() does this intentionally to list all workspaces without a context filter.
+  const onProxyReq = (proxyReq, req) => {
+    if (token) {
+      proxyReq.setHeader('X-Forwarded-Access-Token', token);
+    }
+    // Only inject as a fallback — if the frontend already set a workspace header
+    // (e.g. user switched workspace in the UI), leave it untouched.
+    // useWorkspaces() sends '' intentionally to list all workspaces, which also
+    // falls through correctly since '' !== undefined.
+    if (workspace && req.headers['x-mlflow-workspace'] === undefined) {
+      proxyReq.setHeader('X-MLFLOW-WORKSPACE', workspace);
+    }
+  };
+
+  // When the backend uses a path prefix (e.g. /mlflow), rewrite /ajax-api → /mlflow/ajax-api.
+  const rewrite = (p) => (pathPrefix ? { [`^${p}`]: `${pathPrefix}${p}` } : undefined);
+
+  const routes = [
+    { path: '/ajax-api', target: proxyTarget },
+    { path: '/graphql', target: proxyTarget },
+    { path: '/get-artifact', target: proxyStaticTarget, ws: true },
+    { path: '/model-versions/get-artifact', target: proxyStaticTarget, ws: true },
+    { path: '/gateway', target: proxyTarget },
+  ];
+
+  routes.forEach(({ path, target, ws = false }) => {
+    app.use(
+      createProxyMiddleware(path, {
+        target,
+        changeOrigin: true,
+        secure,
+        onProxyReq,
+        ...(ws && { ws }),
+        pathRewrite: rewrite(path),
+      }),
+    );
+  });
+};
+```
+
+> **Note:** This file is not tracked as a product change — it is local dev tooling only. Do not commit it.
+
 ## Step 3: Start the MLflow dev server
 
 From the `mlflow/server/js` directory in this repo:
